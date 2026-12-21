@@ -342,7 +342,17 @@ namespace Bustrap
                 // hardware-accel flags) until after the main window is shown. These
                 // don't change first-paint behavior; they only affect later windows
                 // or runtime rendering choices.
-                _ = Task.Run(() => Dispatcher.Invoke(InitializePostLoadSettings));
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        Dispatcher.Invoke(InitializePostLoadSettings);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.WriteException($"{LOG_IDENT}::PostLoadSettings", ex);
+                    }
+                });
 
                 if (App.Settings.Prop.SmoothScrollBar)
                 {
@@ -367,7 +377,14 @@ namespace Bustrap
                 _ = Task.Run(() =>
                 {
                     WindowsRegistry.RegisterApis();
-                    Dispatcher.Invoke(LaunchHandler.ProcessLaunchArgs);
+
+                    // BeginInvoke, not Invoke: Invoke hands an exception back to
+                    // this task, where nobody looks at it. A window that failed
+                    // to open then left Bustrap running with nothing on screen
+                    // and no error. This way it reaches GlobalExceptionHandler.
+                    Dispatcher.BeginInvoke(new Action(LaunchHandler.ProcessLaunchArgs));
+
+                    GithubUpdater.DeletePreviousBuild(Paths.Process, DateTime.UtcNow);
                 });
             }
         }

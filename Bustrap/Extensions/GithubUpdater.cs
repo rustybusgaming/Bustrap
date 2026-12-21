@@ -101,6 +101,42 @@ public static class GithubUpdater
             Rollback(backupExe, currentExe);
             return false;
         }
+        finally
+        {
+            TryDelete(staged);
+        }
+    }
+
+    /// <summary>
+    /// Deletes the previous build, about 90 MB, once an update has settled. It
+    /// can't go during the update: it is the running program until the restart,
+    /// and the only way back if putting the new build down fails. So it stays
+    /// until the current build has been in place for a while.
+    /// </summary>
+    internal static void DeletePreviousBuild(string currentExe, DateTime utcNow)
+    {
+        string backupExe = currentExe + ".old";
+
+        if (!File.Exists(backupExe) || !File.Exists(currentExe))
+            return;
+
+        // written fresh by the update, so this is when the update happened
+        if (utcNow - File.GetLastWriteTimeUtc(currentExe) < TimeSpan.FromMinutes(10))
+            return;
+
+        TryDelete(backupExe);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger.WriteLine("GitHubUpdater", $"Could not delete {path}: {ex.Message}");
+        }
     }
 
     private static async Task<bool> UpdateZip(string url, string name)

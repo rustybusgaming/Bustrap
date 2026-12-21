@@ -150,10 +150,11 @@ namespace Bustrap.Integrations
 
                 if (response?.Data != null)
                 {
+                    // Only the first 100 servers are listed. When ours is not one
+                    // of them, fall through to the count from the log; this used
+                    // to report all 100 servers added together as one server.
                     var currentServer = response.Data.FirstOrDefault(s => s.Id == Data.JobId);
-                    countFromApi = currentServer != null
-                        ? currentServer.Playing
-                        : response.Data.Sum(s => s.Playing);
+                    countFromApi = currentServer?.Playing ?? 0;
                 }
             }
             catch (Exception ex)

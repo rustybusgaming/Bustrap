@@ -25,16 +25,19 @@ namespace Bustrap.Integrations
 
         private bool _visible = true;
         private long? _previousPlaceId;
-        private DateTime _lastPresenceUpdate = DateTime.MinValue;
-        private readonly TimeSpan _updateCooldown = TimeSpan.FromSeconds(5);
+        private readonly TrailingThrottle _updateThrottle;
 
         public DiscordRichPresence(ActivityWatcher activityWatcher)
         {
             const string LOG_IDENT = "DiscordRichPresence";
             _activityWatcher = activityWatcher;
 
-            _activityWatcher.OnGameJoin += async (_, _) => await SetCurrentGameAsync();
-            _activityWatcher.OnGameLeave += async (_, _) => await SetCurrentGameAsync();
+            // An update that came within five seconds of the last one used to be
+            // dropped, so a status a game set right after joining never showed.
+            _updateThrottle = new TrailingThrottle(TimeSpan.FromSeconds(5), SendPresence);
+
+            _activityWatcher.OnGameJoin += (_, _) => _ = SetCurrentGameAsync();
+            _activityWatcher.OnGameLeave += (_, _) => _ = SetCurrentGameAsync();
             _activityWatcher.OnRPCMessage += (_, message) => ProcessRPCMessage(message);
 
             _rpcClient.OnReady += (_, e) =>
@@ -79,7 +82,11 @@ namespace Bustrap.Integrations
         {
             if (message.Command != "SetRichPresence" && message.Command != "SetLaunchData") return;
 
-            if (_currentPresence is null || _originalPresence is null)
+            // SetCurrentGame clears these from another thread when a game is left
+            var current = _currentPresence;
+            var original = _originalPresence;
+
+            if (current is null || original is null)
             {
                 _messageQueue.Enqueue(message);
                 return;
@@ -87,18 +94,18 @@ namespace Bustrap.Integrations
 
             if (message.Command == "SetLaunchData")
             {
-                _currentPresence.Buttons = GetButtons();
+                current.Buttons = GetButtons();
             }
             else if (message.Command == "SetRichPresence")
             {
                 if (!TryDeserializePresence(message.Data, out Bustrap.Models.BustrapRPC.RichPresence? presenceData))
                     return;
 
-                _currentPresence.Details = UpdateField(_currentPresence.Details, presenceData.Details, _originalPresence.Details, 128);
-                _currentPresence.State = UpdateField(_currentPresence.State, presenceData.State, _originalPresence.State, 128);
+                current.Details = UpdateField(current.Details, presenceData.Details, original.Details, PresenceText.MaxText);
+                current.State = UpdateField(current.State, presenceData.State, original.State, PresenceText.MaxText);
 
-                UpdateAssets(_currentPresence.Assets, _originalPresence.Assets, presenceData.SmallImage, true);
-                UpdateAssets(_currentPresence.Assets, _originalPresence.Assets, presenceData.LargeImage, false);
+                UpdateAssets(current.Assets, original.Assets, presenceData.SmallImage, true);
+                UpdateAssets(current.Assets, original.Assets, presenceData.LargeImage, false);
             }
 
             if (implicitUpdate)
@@ -153,7 +160,7 @@ namespace Bustrap.Integrations
                 return;
             }
 
-            if (!string.IsNullOrEmpty(data.CustomKey))
+            if (!string.IsNullOrEmpty(data.CustomKey) && data.CustomKey.Length <= PresenceText.MaxImageKey)
             {
                 if (small) current.SmallImageKey = data.CustomKey;
                 else current.LargeImageKey = data.CustomKey;
@@ -169,8 +176,9 @@ namespace Bustrap.Integrations
 
             if (!string.IsNullOrEmpty(data.HoverText))
             {
-                if (small) current.SmallImageText = data.HoverText;
-                else current.LargeImageText = data.HoverText;
+                string hoverText = PresenceText.Fit(data.HoverText);
+                if (small) current.SmallImageText = hoverText;
+                else current.LargeImageText = hoverText;
             }
         }
 
@@ -183,11 +191,20 @@ namespace Bustrap.Integrations
 
         private async Task SetCurrentGameAsync()
         {
-            if (!await _updateLock.WaitAsync(0)) return;
+            // Queue up rather than skip. Leaving a game while its details were
+            // still loading was ignored, and the load then finished and left
+            // Discord showing a game the user was no longer in.
+            await _updateLock.WaitAsync();
             try
             {
                 bool changed = await SetCurrentGame();
                 if (changed) RobloxMemoryCleaner.CleanRobloxMemory();
+            }
+            catch (Exception ex)
+            {
+                // Nothing awaits this, and an exception out of an event handler
+                // on this thread would end the watcher process.
+                App.Logger.WriteException("DiscordRichPresence::SetCurrentGameAsync", ex);
             }
             finally
             {
@@ -262,7 +279,12 @@ namespace Bustrap.Integrations
                 }
             }
 
-            var universe = activity.UniverseDetails!;
+            if (activity.UniverseDetails is not { } universe)
+            {
+                App.Logger.WriteLine(LOG_IDENT, $"No details available for universe {activity.UniverseId}");
+                return false;
+            }
+
             var (smallImage, smallText) = await GetSmallImageAsync(activity);
 
             string serverPrivacy = activity.ServerType switch
@@ -272,7 +294,9 @@ namespace Bustrap.Integrations
                 _ => "Public Server"
             };
 
-            var (cleanName, betaTag) = ExtractBetaTag(universe.Data.Name, universe.Data.Description);
+            var (cleanName, betaTag) = App.Settings.Prop.GameWIP
+                ? PresenceText.ExtractReleaseTag(universe.Data.Name, universe.Data.Description)
+                : (universe.Data.Name ?? "", null);
             string universeName = !string.IsNullOrWhiteSpace(App.Settings.Prop.CustomGameName)
                 ? App.Settings.Prop.CustomGameName!
                 : cleanName.Length < 2 ? cleanName + "\x2800\x2800\x2800" : cleanName;
@@ -306,43 +330,43 @@ namespace Bustrap.Integrations
                     : $"{state} • FFlags: {totalFlags}";
             }
 
+            string gameIcon = App.Settings.Prop.GameIconChecked
+                ? PresenceText.FitOrFallback(universe.Thumbnail.ImageUrl, PresenceText.MaxImageKey)
+                : string.Empty;
+
             string largeImageKey = !string.IsNullOrWhiteSpace(App.Settings.Prop.UseCustomIcon)
-                ? App.Settings.Prop.UseCustomIcon!
-                : (App.Settings.Prop.GameIconChecked ? (universe.Thumbnail.ImageUrl ?? string.Empty) : string.Empty);
+                ? PresenceText.FitOrFallback(App.Settings.Prop.UseCustomIcon, PresenceText.MaxImageKey, gameIcon)
+                : gameIcon;
 
             string largeImageText = !string.IsNullOrWhiteSpace(App.Settings.Prop.UseCustomIcon)
                 ? string.Empty
                 : (App.Settings.Prop.GameIconChecked && App.Settings.Prop.GameNameChecked ? (universe.Data.Name ?? string.Empty) : string.Empty);
 
-            if (_currentPresence != null)
+            // the game may have been left while its details were loading; the
+            // leave event is queued behind this one and clears the presence
+            if (!_activityWatcher.InGame || !ReferenceEquals(activity, _activityWatcher.Data))
+                return false;
+
+            var presence = new DiscordRPC.RichPresence
             {
-                _currentPresence.Details = details;
-                _currentPresence.State = state;
-                _currentPresence.Assets.LargeImageKey = largeImageKey;
-                _currentPresence.Assets.LargeImageText = largeImageText;
-                _currentPresence.Assets.SmallImageKey = smallImage;
-                _currentPresence.Assets.SmallImageText = smallText;
-                _currentPresence.Buttons = GetButtons();
-                _currentPresence.Timestamps.Start = timeStarted.ToUniversalTime();
-            }
-            else
-            {
-                _currentPresence = new DiscordRPC.RichPresence
+                Details = PresenceText.Fit(details),
+                State = PresenceText.Fit(state),
+                Timestamps = new Timestamps { Start = timeStarted.ToUniversalTime() },
+                Buttons = GetButtons(),
+                Assets = new Assets
                 {
-                    Details = details,
-                    State = state,
-                    Timestamps = new Timestamps { Start = timeStarted.ToUniversalTime() },
-                    Buttons = GetButtons(),
-                    Assets = new Assets
-                    {
-                        LargeImageKey = largeImageKey,
-                        LargeImageText = largeImageText,
-                        SmallImageKey = smallImage,
-                        SmallImageText = smallText
-                    }
-                };
-                _originalPresence = _currentPresence;
-            }
+                    LargeImageKey = largeImageKey,
+                    LargeImageText = PresenceText.Fit(largeImageText),
+                    SmallImageKey = PresenceText.FitOrFallback(smallImage, PresenceText.MaxImageKey, "Bustrap"),
+                    SmallImageText = PresenceText.Fit(smallText)
+                }
+            };
+
+            // A copy, not the same object: "<reset>" from a game puts these
+            // values back, and with both names on one object they had already
+            // been overwritten by whatever it was meant to undo.
+            _originalPresence = presence.Clone();
+            _currentPresence = presence;
 
             while (_messageQueue.TryDequeue(out var msg))
                 ProcessRPCMessage(msg, false);
@@ -350,37 +374,6 @@ namespace Bustrap.Integrations
             UpdatePresence();
             App.Logger.WriteLine(LOG_IDENT, $"Updated presence for {details} with FFlags: {totalFlags}");
             return true;
-        }
-
-        private static (string CleanName, string? Tag) ExtractBetaTag(string gameName, string? description)
-        {
-            if (string.IsNullOrWhiteSpace(gameName))
-                return (gameName ?? "", null);
-
-            if (!App.Settings.Prop.GameWIP)
-                return (gameName, null);
-
-            string combined = (gameName + " " + (description ?? "")).ToUpperInvariant();
-            var keywords = new Dictionary<string, string>
-    {
-        { "BETA", "[BETA]" },
-        { "TESTING", "[TESTING]" },
-        { "IN WORKS", "[IN WORKS]" },
-        { "ALPHA", "[ALPHA]" },
-        { "PREVIEW", "[PREVIEW]" },
-    };
-
-            foreach (var kvp in keywords)
-            {
-                string pattern = @"[\[\{]?\s*" + Regex.Escape(kvp.Key) + @"\s*[\]\}]?";
-                if (Regex.IsMatch(combined, pattern, RegexOptions.IgnoreCase))
-                {
-                    string cleanName = Regex.Replace(gameName, pattern, "", RegexOptions.IgnoreCase).Trim();
-                    return (string.IsNullOrEmpty(cleanName) ? gameName : cleanName, kvp.Value);
-                }
-            }
-
-            return (gameName, null);
         }
 
         private async Task<(string key, string text)> GetSmallImageAsync(ActivityData activity)
@@ -410,7 +403,10 @@ namespace Bustrap.Integrations
                 if (data.ServerType == ServerType.Public ||
                     (data.ServerType == ServerType.Reserved && !string.IsNullOrEmpty(data.RPCLaunchData)))
                 {
-                    inviteUrl = data.GetInviteDeeplink();
+                    // launch data is up to 200 characters before URL encoding,
+                    // which can push the link past what Discord allows
+                    inviteUrl = PresenceText.FitOrFallback(
+                        data.GetInviteDeeplink(), PresenceText.MaxButtonUrl, data.GetInviteDeeplink(false));
                 }
 
                 if (!string.IsNullOrEmpty(inviteUrl))
@@ -423,21 +419,28 @@ namespace Bustrap.Integrations
 
         public void UpdatePresence()
         {
+            // clearing is never held back, showing a game that was left is worse
+            // than one extra message to Discord
             if (_currentPresence is null)
-            {
+                SendPresence();
+            else if (_visible)
+                _updateThrottle.Request();
+        }
+
+        private void SendPresence()
+        {
+            // read again here: a throttled update runs up to five seconds later
+            var presence = _currentPresence;
+
+            if (presence is null)
                 _rpcClient.ClearPresence();
-                return;
-            }
-
-            if (!_visible) return;
-            if ((DateTime.UtcNow - _lastPresenceUpdate) < _updateCooldown) return;
-
-            _lastPresenceUpdate = DateTime.UtcNow;
-            _rpcClient.SetPresence(_currentPresence);
+            else if (_visible)
+                _rpcClient.SetPresence(presence);
         }
 
         public void Dispose()
         {
+            _updateThrottle.Dispose();
             _rpcClient.ClearPresence();
             _rpcClient.Dispose();
             GC.SuppressFinalize(this);

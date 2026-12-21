@@ -48,16 +48,7 @@ namespace Bustrap
                     return;
                 }
 
-                // Use async file I/O with a 64KB buffer for fewer syscalls on larger files.
-                using var stream = new FileStream(
-                    FileLocation,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite,
-                    bufferSize: 65536,
-                    useAsync: false);
-                using var reader = new StreamReader(stream);
-                string json = reader.ReadToEnd();
+                string json = ReadAllTextWithRetry(FileLocation);
 
                 T? settings = JsonSerializer.Deserialize<T>(json, LoadOptions);
                 if (settings is null)
@@ -96,8 +87,51 @@ namespace Bustrap
                     }
                 }
 
+                // The file is fine, we just couldn't read it. Saving the defaults
+                // over it here would throw away everything in it.
+                if (ex is IOException or UnauthorizedAccessException)
+                {
+                    App.Logger.WriteLine(LOG_IDENT, "File could not be read, using defaults for now and leaving it alone.");
+                    return;
+                }
+
                 Save();
             }
+        }
+
+        /// <summary>
+        /// Another Bustrap process saving, a backup tool or antivirus can hold
+        /// the file for a moment. That is worth waiting out.
+        /// </summary>
+        private static string ReadAllTextWithRetry(string path)
+        {
+            const int maxAttempts = 6;
+
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var reader = new StreamReader(stream);
+                    return reader.ReadToEnd();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < maxAttempts)
+                {
+                    Thread.Sleep(100);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Writes and waits for the data to reach the disk. Without that, a
+        /// power cut shortly after a save can leave a file of the right length
+        /// that is full of zeroes, because the rename got there first.
+        /// </summary>
+        private static void WriteAllTextDurable(string path, string contents)
+        {
+            using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            stream.Write(Encoding.UTF8.GetBytes(contents));
+            stream.Flush(flushToDisk: true);
         }
 
         public virtual void Save()
@@ -122,7 +156,7 @@ namespace Bustrap
                     // Atomic-ish write: write to a temp file then move, so a crash mid-save
                     // can't corrupt the existing config. Avoids the IOException retry loop.
                     string tmp = FileLocation + ".tmp";
-                    File.WriteAllText(tmp, json);
+                    WriteAllTextDurable(tmp, json);
                     if (File.Exists(FileLocation))
                         File.Replace(tmp, FileLocation, BackupFileLocation);
                     else
