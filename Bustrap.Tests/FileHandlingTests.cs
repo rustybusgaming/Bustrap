@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Threading.Tasks;
+using System.Threading;
 using Bustrap.Utility;
 using ICSharpCode.SharpZipLib.Zip;
 using Xunit;
@@ -68,17 +68,21 @@ namespace Bustrap.Tests
         }
 
         [Fact]
-        public async Task AMomentarilyLockedFileIsWaitedFor()
+        public void AMomentarilyLockedFileIsWaitedFor()
         {
             using var temp = new TempFolder();
             string path = temp.Write("Sample.json", @"{""Name"":""mine""}");
 
             var hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            Task release = Task.Run(async () => { await Task.Delay(200); hold.Dispose(); });
+
+            // its own thread: other tests keep the thread pool busy, and a pooled
+            // release came too late on a small CI machine
+            var release = new Thread(() => { Thread.Sleep(200); hold.Dispose(); });
+            release.Start();
 
             var manager = new SampleManager(path);
             manager.Load(false);
-            await release;
+            release.Join();
 
             Assert.Equal("mine", manager.Prop.Name);
         }

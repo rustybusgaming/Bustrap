@@ -72,7 +72,7 @@ namespace Bustrap.Integrations
         }
 
         /// <summary>
-        /// Backups made by 1.2.2 and earlier are a loose file next to a
+        /// Backups made by older versions are a loose file next to a
         /// brdf.json that says "version-xyz\PlatformContent\pc\textures".
         /// </summary>
         private static void ImportLegacyBackup(string backupDirectory, string filesDirectory)
