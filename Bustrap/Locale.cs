@@ -91,10 +91,11 @@ namespace Bustrap
             RightToLeft = IsRightToLeft(CurrentCulture.Name);
         }
 
-        private static bool IsRightToLeft(string cultureName)
+        internal static bool IsRightToLeft(string cultureName)
         {
-            // Extract the language code (first two characters) to check for RTL support
-            string languageCode = cultureName.Substring(0, 2);
+            // The part before the region. Not Substring(0, 2): the invariant
+            // culture has an empty name, and that threw during startup.
+            string languageCode = cultureName.Split('-')[0];
             return _rtlLocales.Contains(languageCode);
         }
 

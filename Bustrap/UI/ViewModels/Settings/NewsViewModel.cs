@@ -36,7 +36,9 @@ namespace Bustrap.UI.ViewModels.Settings
         private const string FeedUrl =
             "https://raw.githubusercontent.com/KloBraticc/BustrapNews-/main/news.json";
 
-        private static string BasePath => Paths.Base;
+        // article images are saved under whatever name their URL ends in, so they
+        // get a folder of their own instead of sitting next to the settings
+        private static string BasePath => Path.Combine(Paths.Cache, "News");
         private string CachePath => Path.Combine(BasePath, "news_cache.json");
         private string ETagPath => Path.Combine(BasePath, "news_cache.etag");
 

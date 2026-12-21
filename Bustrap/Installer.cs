@@ -18,7 +18,9 @@ namespace Bustrap
 
         public string InstallLocation = Path.Combine(Paths.LocalAppData, App.ProjectName);
 
-        public bool ExistingDataPresent => File.Exists(Path.Combine(InstallLocation, "Settings.json"));
+        // named after the settings class; this looked for "Settings.json", which
+        // Bustrap never writes, so the "existing data found" notice never showed
+        public bool ExistingDataPresent => File.Exists(Path.Combine(InstallLocation, $"{App.Settings.ClassName}.json"));
 
         public bool CreateDesktopShortcuts = true;
 
@@ -280,7 +282,10 @@ namespace Bustrap
                 WindowsRegistry.RegisterStudioFileClass(studioPath, "-ide \"%1\"");
             }
 
-            Registry.CurrentUser.DeleteSubKey(App.ApisKey);
+            // DeleteSubKey throws if the key is already gone, and this is not
+            // inside the guarded sequence below, so that ended the uninstall
+            // half way through
+            Registry.CurrentUser.DeleteSubKeyTree(App.ApisKey, throwOnMissingSubKey: false);
 
             var cleanupSequence = new List<Action>
             {
@@ -311,21 +316,12 @@ namespace Bustrap
             };
 
 
+            // The folder used to be deleted based on how many files were in it
+            // (three or fewer), whatever the user had picked. In practice there
+            // are always more, so choosing not to keep anything still left play
+            // history, backups, the skybox pack and a saved VPN session behind.
             if (!keepData)
-            {
-                cleanupSequence.AddRange(new List<Action>
-                {
-                    () => Directory.Delete(Paths.Mods, true),
-                    () => Directory.Delete(Paths.Logs, true),
-
-                    () => File.Delete(App.Settings.FileLocation)
-                });
-            }
-
-            bool deleteFolder = Directory.GetFiles(Paths.Base).Length <= 3;
-
-            if (deleteFolder)
-                cleanupSequence.Add(() => Directory.Delete(Paths.Base, true));
+                cleanupSequence.Add(() => UninstallCleanup.RemoveUserData(Paths.Base));
 
             if (!playerStillInstalled && !studioStillInstalled && Directory.Exists(robloxFolder))
                 cleanupSequence.Add(() => Directory.Delete(robloxFolder, true));
@@ -349,12 +345,12 @@ namespace Bustrap
             {
                 // this is definitely one of the workaround hacks of all time
 
-                string deleteCommand;
+                string deleteCommand = $"del /Q \"{Paths.Application}\" \"{Paths.Application}.old\"";
 
-                if (deleteFolder)
-                    deleteCommand = $"del /Q \"{Paths.Base}\\*\" && rmdir \"{Paths.Base}\"";
-                else
-                    deleteCommand = $"del /Q \"{Paths.Application}\"";
+                // rmdir without /S only removes an empty folder, so anything in
+                // there that isn't ours is left alone
+                if (!keepData)
+                    deleteCommand += $" & rmdir \"{Paths.Base}\"";
 
                 Process.Start(new ProcessStartInfo()
                 {

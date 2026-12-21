@@ -1174,79 +1174,17 @@ namespace Bustrap
 
         private void HandleFullBright()
         {
-            const string LOG_IDENT = "FullBright";
-
             try
             {
-                if (!Directory.Exists(Paths.Versions)) return;
-
-                string backupDir = Path.Combine(Paths.Base, "FullBrightBackup");
-                string metaPath = Path.Combine(backupDir, "brdf.json");
-                Directory.CreateDirectory(backupDir);
-
-                if (App.Settings.Prop?.Fullbright == false)
-                {
-                    RestoreFullBright(backupDir, metaPath, LOG_IDENT);
-                    return;
-                }
-
-                if (App.Settings.Prop?.Fullbright != true) return;
-
-                foreach (var versionDir in Directory.GetDirectories(Paths.Versions, "version-*"))
-                {
-                    var brdf = Directory
-                        .EnumerateFiles(
-                            Path.Combine(versionDir, "PlatformContent", "pc", "textures"),
-                            "brdfLUT.*",
-                            SearchOption.AllDirectories)
-                        .FirstOrDefault();
-
-                    if (brdf == null || !File.Exists(brdf)) continue;
-
-                    string relPath = Path.GetRelativePath(Paths.Versions, Path.GetDirectoryName(brdf)!);
-                    string fileName = Path.GetFileName(brdf);
-                    string backup = Path.Combine(backupDir, fileName);
-
-                    if (!File.Exists(backup))
-                    {
-                        File.Copy(brdf, backup);
-                        File.WriteAllText(metaPath, JsonSerializer.Serialize(
-                            new BrdfBackupInfo { RelativePath = relPath, FileName = fileName }));
-                        App.Logger.WriteLine(LOG_IDENT, $"Backed up {fileName}");
-                    }
-
-                    File.Delete(brdf);
-                    App.Logger.WriteLine(LOG_IDENT, "brdfLUT removed (FullBright ON).");
-                    break;
-                }
+                FullBright.Apply(
+                    AppData.Directory,
+                    Path.Combine(Paths.Base, "FullBrightBackup"),
+                    App.Settings.Prop.Fullbright);
             }
             catch (Exception ex)
             {
-                App.Logger.WriteLine(LOG_IDENT, $"Error: {ex}");
+                App.Logger.WriteException("Bootstrapper::HandleFullBright", ex);
             }
-        }
-
-        private static void RestoreFullBright(string backupDir, string metaPath, string logIdent)
-        {
-            if (!File.Exists(metaPath)) return;
-
-            var meta = JsonSerializer.Deserialize<BrdfBackupInfo>(File.ReadAllText(metaPath));
-            if (meta is null) return;
-
-            string restorePath = Path.Combine(Paths.Versions, meta.RelativePath, meta.FileName);
-            string backupFile = Path.Combine(backupDir, meta.FileName);
-
-            if (!File.Exists(backupFile)) return;
-
-            Directory.CreateDirectory(Path.GetDirectoryName(restorePath)!);
-            File.Copy(backupFile, restorePath, overwrite: true);
-            App.Logger.WriteLine(logIdent, $"Restored {meta.FileName}");
-        }
-
-        private sealed class BrdfBackupInfo
-        {
-            public string RelativePath { get; set; } = string.Empty;
-            public string FileName { get; set; } = string.Empty;
         }
 
         #endregion
@@ -1947,6 +1885,14 @@ namespace Bustrap
             App.Logger.WriteLine(logIdent, $"Downloaded {totalRead:N0} bytes (multi-part)");
         }
 
+        /// <summary>
+        /// FastZip takes a ';'-separated list of regular expressions. Only
+        /// backslashes and round brackets used to be escaped, so a removed mod
+        /// with a '+' or '[' in its name never got its original file back.
+        /// </summary>
+        internal static string BuildExtractFilter(IEnumerable<string> files) =>
+            string.Join(';', files.Select(f => "^" + Regex.Escape(f).Replace(";", "\\;") + "$"));
+
         private void ExtractPackage(Package package, List<string>? files = null)
         {
             const string LOG_IDENT = "Bootstrapper::ExtractPackage";
@@ -1961,9 +1907,7 @@ namespace Bustrap
             string? fileFilter = null;
             if (files is not null)
             {
-                var regexList = files.Select(f =>
-                    "^" + f.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)") + "$");
-                fileFilter = string.Join(';', regexList);
+                fileFilter = BuildExtractFilter(files);
             }
 
             App.Logger.WriteLine(LOG_IDENT, $"Extracting {package.Name}...");
@@ -2026,14 +1970,23 @@ namespace Bustrap
                 string src = Path.Combine(Paths.Mods, rel);
                 string dest = Path.Combine(_latestVersionDirectory, rel);
 
-                if (File.Exists(dest) && MD5Hash.FromFile(src) == MD5Hash.FromFile(dest))
-                    continue;
+                // One file that can't be copied, usually because a Roblox that is
+                // already running has it open, used to abort the whole launch.
+                try
+                {
+                    if (File.Exists(dest) && MD5Hash.FromFile(src) == MD5Hash.FromFile(dest))
+                        continue;
 
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                Filesystem.AssertReadOnly(dest);
-                File.Copy(src, dest, true);
-                Filesystem.AssertReadOnly(dest);
-                App.Logger.WriteLine(LOG_IDENT, $"Copied mod: {rel}");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    Filesystem.AssertReadOnly(dest);
+                    File.Copy(src, dest, true);
+                    Filesystem.AssertReadOnly(dest);
+                    App.Logger.WriteLine(LOG_IDENT, $"Copied mod: {rel}");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    App.Logger.WriteLine(LOG_IDENT, $"Could not apply mod {rel}: {ex.Message}");
+                }
             }
 
             var fileRestoreMap = new Dictionary<string, List<string>>();
@@ -2142,6 +2095,18 @@ namespace Bustrap
             return doc.RootElement.GetProperty("sha").GetString()!;
         }
 
+        /// <summary>Whether a file exists and was written within the given time.</summary>
+        internal static bool IsFresh(string path, TimeSpan maxAge, DateTime utcNow)
+        {
+            if (!File.Exists(path))
+                return false;
+
+            TimeSpan age = utcNow - File.GetLastWriteTimeUtc(path);
+
+            // a date in the future means the clock was wrong at some point
+            return age >= TimeSpan.Zero && age < maxAge;
+        }
+
         private static string? GetLocalCommit() =>
             File.Exists(Path.Combine(PackFolder, SkyboxVersionFile))
                 ? File.ReadAllText(Path.Combine(PackFolder, SkyboxVersionFile))
@@ -2154,10 +2119,22 @@ namespace Bustrap
         {
             Directory.CreateDirectory(PackFolder);
 
-            string latest = await GetLatestCommitShaAsync();
-            if (GetLocalCommit() == latest &&
-                Directory.GetFiles(PackFolder, "*", SearchOption.AllDirectories).Length > 0)
+            string versionFile = Path.Combine(PackFolder, SkyboxVersionFile);
+            bool packPresent = Directory.EnumerateDirectories(PackFolder).Any();
+
+            // Every launch waits for this check, and GitHub allows 60 of them an
+            // hour. Twice a day is plenty, unless the chosen skybox is missing.
+            if (packPresent
+                && IsFresh(versionFile, TimeSpan.FromHours(12), DateTime.UtcNow)
+                && Directory.Exists(Path.Combine(PackFolder, App.Settings.Prop.SkyboxName)))
                 return;
+
+            string latest = await GetLatestCommitShaAsync();
+            if (GetLocalCommit() == latest && packPresent)
+            {
+                File.SetLastWriteTimeUtc(versionFile, DateTime.UtcNow);
+                return;
+            }
 
             SetStatus("Updating Skybox Pack...");
 
@@ -2268,6 +2245,13 @@ namespace Bustrap
                     string dir = Path.Combine(rbxStorage, folder);
                     Directory.CreateDirectory(dir);
                     string dest = Path.Combine(dir, hash);
+
+                    // Read-only is how a patched file is marked below; Roblox's
+                    // own copies are not. These six were downloaded again on
+                    // every single launch.
+                    if (IsFresh(dest, TimeSpan.FromDays(7), DateTime.UtcNow)
+                        && File.GetAttributes(dest).HasFlag(FileAttributes.ReadOnly))
+                        return;
 
                     byte[] data = await http.GetByteArrayAsync(githubBase + hash).ConfigureAwait(false);
                     if (File.Exists(dest))
