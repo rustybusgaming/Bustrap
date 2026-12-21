@@ -9,8 +9,8 @@
         <UseWindowsForms>true</UseWindowsForms>
 
         <ApplicationIcon>Bustrap.ico</ApplicationIcon>
-        <Version>1.2.1</Version>
-        <FileVersion>1.2.1</FileVersion>
+        <Version>1.2.2</Version>
+        <FileVersion>1.2.2</FileVersion>
         <ApplicationManifest>app.manifest</ApplicationManifest>
 
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
