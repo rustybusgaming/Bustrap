@@ -55,6 +55,9 @@ namespace Bustrap.Tests
             {
                 Thread.Sleep(500);
 
+                // it starts with the test runner's priority, which is lower
+                process.PriorityClass = ProcessPriorityClass.Normal;
+
                 // what "Set CPU cores for Roblox: 1 Core" does
                 process.ProcessorAffinity = (IntPtr)1;
 

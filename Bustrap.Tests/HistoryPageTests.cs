@@ -34,7 +34,7 @@ namespace Bustrap.Tests
 <ResourceDictionary xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation""
                     xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml""
                     xmlns:converters=""clr-namespace:Bustrap.UI.Converters;assembly=Bustrap""
-                    xmlns:ui=""http://schemas.lepo.co/wpfui/2022/xaml"">
+                    xmlns:ui=""clr-namespace:Wpf.Ui.Markup;assembly=Wpf.Ui"">
     <ResourceDictionary.MergedDictionaries>
         <ui:ThemesDictionary Theme=""Dark"" />
         <ui:ControlsDictionary />

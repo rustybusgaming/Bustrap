@@ -181,7 +181,7 @@
                                Visibility="{Binding IsEmpty, Converter={StaticResource InverseBooleanToVisibilityConverter}}"/>
                 </Grid>
 
-                <TextBlock Text="No servers saved yet."
+                <TextBlock Text="No servers saved yet. Open Game history from Bustrap's tray menu while you play to save them here."
                            FontSize="12" Opacity="0.55" TextWrapping="Wrap"
                            Visibility="{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
