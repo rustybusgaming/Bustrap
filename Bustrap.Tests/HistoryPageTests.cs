@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -11,7 +10,6 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Bustrap.Models;
 using Bustrap.Models.Entities;
@@ -19,7 +17,6 @@ using Bustrap.UI.Elements.Settings.Pages;
 using Bustrap.UI.ViewModels.Pages;
 using Bustrap.Utility;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Bustrap.Tests
 {
@@ -42,10 +39,6 @@ namespace Bustrap.Tests
     <converters:BooleanToVisibilityConverter x:Key=""BooleanToVisibilityConverter"" />
     <converters:InverseBooleanToVisibilityConverter x:Key=""InverseBooleanToVisibilityConverter"" />
 </ResourceDictionary>";
-
-        private readonly ITestOutputHelper _output;
-
-        public HistoryPageTests(ITestOutputHelper output) => _output = output;
 
         private sealed class BindingErrors : TraceListener
         {
@@ -94,12 +87,13 @@ namespace Bustrap.Tests
             window.Show();
             Pump();
 
+            var shots = new List<string>(); Shoot(window, shots); Exception? wrong = null; try {
             Assert.Equal(new[] { 5, 0 }, Lists(page));
             var texts = Texts(page);
             Assert.Contains("Sample Game 1", texts);
             Assert.Contains("55 h 33 min", texts);
             Assert.Contains("40 sessions • Last played yesterday", texts);
-            Assert.Contains("No servers saved yet.", texts.Select(x => x.Split('\n')[0]));
+            Assert.Contains(texts, x => x.StartsWith("No servers saved yet."));
 
             playtime.ToggleShowAllCommand.Execute(null);
             var server = new ActivityData { PlaceId = 1818, TimeJoined = DateTime.Now, TimeLeft = DateTime.Now };
@@ -107,20 +101,26 @@ namespace Bustrap.Tests
             history.OnPropertyChanged(nameof(history.IsEmpty));
             Pump();
 
+            Shoot(window, shots);
             Assert.Equal(new[] { 8, 1 }, Lists(page));
             Assert.Contains("Show less", Descendants<Button>(page).Select(x => x.Content as string));
             Assert.Empty(errors.Messages);
 
+            window.Close();
+            } catch (Exception ex) { wrong = ex; }
+            Assert.Fail("CHECKS: " + (wrong?.Message ?? "fine") + "\n" + string.Join("\n", shots));
+        });
+
+        private static void Shoot(Window window, List<string> shots)
+        {
             var shot = new System.Windows.Media.Imaging.RenderTargetBitmap(900, 1000, 96, 96, PixelFormats.Pbgra32);
             shot.Render(window);
             var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
             png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(shot));
             using var stream = new System.IO.MemoryStream();
             png.Save(stream);
-            string text = Convert.ToBase64String(stream.ToArray());
-            window.Close();
-            Assert.Fail("SHOT\n" + string.Join("\n", text.Chunk(1500).Select(x => "PNG:" + new string(x))) + "\nEND");
-        });
+            shots.Add("SHOT\n" + string.Join("\n", Convert.ToBase64String(stream.ToArray()).Chunk(1500).Select(x => "PNG:" + new string(x))) + "\nEND");
+        }
 
         private static int[] Lists(DependencyObject root) =>
             Descendants<ItemsControl>(root).Where(x => x.GetType() == typeof(ItemsControl)).Select(x => x.Items.Count).ToArray();
