@@ -148,8 +148,10 @@
                                                              Height="4" Margin="0,6,0,0"/>
                                             </StackPanel>
 
+                                            <!--  same width in every row, or the bars can't be compared  -->
                                             <TextBlock Grid.Column="2" Text="{Binding Duration}"
                                                        FontSize="14" FontWeight="Medium"
+                                                       MinWidth="130" TextAlignment="Right"
                                                        VerticalAlignment="Center" Margin="0,0,16,0"/>
 
                                             <ui:Button Grid.Column="3" Content="Play" Appearance="Primary"

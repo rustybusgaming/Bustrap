@@ -87,7 +87,6 @@ namespace Bustrap.Tests
             window.Show();
             Pump();
 
-            var shots = new List<string>(); Shoot(window, shots); Exception? wrong = null; try {
             Assert.Equal(new[] { 5, 0 }, Lists(page));
             var texts = Texts(page);
             Assert.Contains("Sample Game 1", texts);
@@ -101,26 +100,12 @@ namespace Bustrap.Tests
             history.OnPropertyChanged(nameof(history.IsEmpty));
             Pump();
 
-            Shoot(window, shots);
             Assert.Equal(new[] { 8, 1 }, Lists(page));
             Assert.Contains("Show less", Descendants<Button>(page).Select(x => x.Content as string));
             Assert.Empty(errors.Messages);
 
             window.Close();
-            } catch (Exception ex) { wrong = ex; }
-            Assert.Fail("CHECKS: " + (wrong?.Message ?? "fine") + "\n" + string.Join("\n", shots));
         });
-
-        private static void Shoot(Window window, List<string> shots)
-        {
-            var shot = new System.Windows.Media.Imaging.RenderTargetBitmap(900, 1000, 96, 96, PixelFormats.Pbgra32);
-            shot.Render(window);
-            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
-            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(shot));
-            using var stream = new System.IO.MemoryStream();
-            png.Save(stream);
-            shots.Add("SHOT\n" + string.Join("\n", Convert.ToBase64String(stream.ToArray()).Chunk(1500).Select(x => "PNG:" + new string(x))) + "\nEND");
-        }
 
         private static int[] Lists(DependencyObject root) =>
             Descendants<ItemsControl>(root).Where(x => x.GetType() == typeof(ItemsControl)).Select(x => x.Items.Count).ToArray();
