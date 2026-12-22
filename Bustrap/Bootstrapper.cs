@@ -12,7 +12,6 @@
 #endif
 
 using ICSharpCode.SharpZipLib.Zip;
-using Microsoft.VisualBasic.Devices;
 using Strings = Bustrap.Resources.Strings;
 using Microsoft.Win32;
 using Newtonsoft.Json.Linq;
@@ -76,23 +75,6 @@ namespace Bustrap
             "	<BaseUrl>http://www.roblox.com</BaseUrl>\r\n" +
             "</Settings>\r\n";
 
-        private const float CpuHighThreshold = 80f;
-        private const int MinWorkingSetMB = 50;
-        private const int OptimizerIntervalMs = 3000;
-
-        #endregion
-
-        #region Native Methods
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetProcessWorkingSetSize(IntPtr handle, IntPtr min, IntPtr max);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetPriorityClass(IntPtr handle, uint priorityClass);
-
-        private const uint PROCESS_MODE_BACKGROUND_BEGIN = 0x00100000;
-        private const uint PROCESS_MODE_BACKGROUND_END = 0x00200000;
-
         #endregion
 
         #region Fields
@@ -114,7 +96,6 @@ namespace Bustrap
         private double _taskbarProgressMaximum;
 
         private Process? _robloxProcess;
-        private CancellationTokenSource? _optimizationCts;
         private CancellationTokenSource? _cpuWatcherCts;
         private AsyncMutex? _mutex;
         private int _appPid = 0;
@@ -609,12 +590,6 @@ namespace Bustrap
                 LaunchWatcherIfNeeded(logFileName, autoclosePids);
 
                 await Task.Delay(2500, ct).ConfigureAwait(false);
-
-                if (_robloxProcess is not null)
-                {
-                    _robloxProcess.EnableRaisingEvents = true;
-                    _robloxProcess.Exited += (_, __) => StopOptimizer();
-                }
             }
             catch (Exception ex)
             {
@@ -716,7 +691,6 @@ namespace Bustrap
                 }
 
                 StartCpuLimitWatcherIfNeeded();
-                StartOptimizerIfNeeded();
 
                 if (App.Settings.Prop?.MultiAccount == true)
                     RobloxMemoryCleaner.CleanAllRobloxMemory();
@@ -815,11 +789,13 @@ namespace Bustrap
         {
             // The watcher is the only part of Bustrap that stays alive for the
             // whole Roblox session, so anything that has to act later - closing
-            // integrations when Roblox exits, cleaning memory on an interval -
-            // needs it running, whether or not activity tracking is on.
+            // integrations when Roblox exits, cleaning memory on an interval,
+            // the optimizer - needs it running, whether or not activity
+            // tracking is on.
             bool needWatcher = (App.Settings?.Prop.EnableActivityTracking ?? false)
                 || App.LaunchSettings.TestModeFlag?.Active == true
                 || autoclosePids.Count > 0
+                || App.Settings?.Prop.OptimizeRoblox == true
                 || BustrapRobloxSettingsManager.Load().MemoryCleanerIntervalSeconds > 0;
 
             if (!needWatcher) return;
@@ -930,154 +906,6 @@ namespace Bustrap
         #endregion
 
         #region Memory / Process Optimization
-
-        private void StartOptimizerIfNeeded()
-        {
-            if (App.Settings.Prop?.OptimizeRoblox != true &&
-                App.Settings.Prop?.IsBetterServersEnabled != true) return;
-
-            _optimizationCts?.Cancel();
-            _optimizationCts = new CancellationTokenSource();
-            Task.Run(() => OptimizerLoop(_optimizationCts.Token));
-        }
-
-        private void StopOptimizer()
-        {
-            _optimizationCts?.Cancel();
-            _optimizationCts = null;
-        }
-
-        private async Task OptimizerLoop(CancellationToken token)
-        {
-            var processNames = new[] { "Roblox", ProcRobloxPlayer, "Roblox Game Client" };
-            var optimizedPids = new HashSet<int>();
-            var cpuCounters = new Dictionary<int, PerformanceCounter>();
-
-            while (!token.IsCancellationRequested)
-            {
-                try
-                {
-                    var robloxProcesses = processNames
-                        .SelectMany(n => Process.GetProcessesByName(n))
-                        .Where(p => !p.HasExited)
-                        .GroupBy(p => p.Id)
-                        .Select(g => g.First())
-                        .ToList();
-
-                    if (robloxProcesses.Count == 0)
-                    {
-                        await Task.Delay(5000, token);
-                        continue;
-                    }
-
-                    foreach (var proc in robloxProcesses)
-                    {
-                        try
-                        {
-                            if (!optimizedPids.Contains(proc.Id))
-                            {
-                                ApplyRuntimeOptimizations(proc);
-                                optimizedPids.Add(proc.Id);
-                            }
-
-                            SetProcessWorkingSetSize(proc.Handle, (IntPtr)(-1), (IntPtr)(-1));
-                            await MonitorProcessCpu(proc, cpuCounters, token);
-                        }
-                        catch (Exception ex) when (!token.IsCancellationRequested)
-                        {
-                            App.Logger.WriteLine("Optimizer", $"[PID {proc.Id}] {ex.Message}");
-                        }
-                    }
-
-                    optimizedPids.RemoveWhere(pid => robloxProcesses.All(p => p.Id != pid));
-                    foreach (var pid in cpuCounters.Keys.Except(
-                        robloxProcesses.Select(p => p.Id)).ToList())
-                    {
-                        cpuCounters[pid].Dispose();
-                        cpuCounters.Remove(pid);
-                    }
-
-                    await Task.Delay(OptimizerIntervalMs, token);
-                }
-                catch (TaskCanceledException) { break; }
-                catch (Exception ex)
-                {
-                    App.Logger.WriteLine("Optimizer", $"[Loop] {ex.Message}");
-                }
-            }
-
-            foreach (var c in cpuCounters.Values) c.Dispose();
-            App.Logger.WriteLine("Optimizer", "Stopped.");
-        }
-
-        private static void ApplyRuntimeOptimizations(Process process)
-        {
-            void Safe(Action a, string desc)
-            {
-                try { a(); }
-                catch (Exception ex)
-                { App.Logger.WriteLine("Optimizer", $"Failed to {desc}: {ex.Message}"); }
-            }
-
-            int cores = Environment.ProcessorCount;
-            long affinityMask = CpuCoreLimiter.AffinityMask(cores);
-
-            Safe(() => process.ProcessorAffinity = (IntPtr)affinityMask, "set CPU affinity");
-
-            ulong totalMem = new ComputerInfo().TotalPhysicalMemory;
-            long maxWS = totalMem switch
-            {
-                var t when t > 64UL * 1024 * 1024 * 1024 => 32L * 1024 * 1024 * 1024,
-                var t when t > 32UL * 1024 * 1024 * 1024 => 16L * 1024 * 1024 * 1024,
-                var t when t > 16UL * 1024 * 1024 * 1024 => 8L * 1024 * 1024 * 1024,
-                var t when t > 8UL * 1024 * 1024 * 1024 => 4L * 1024 * 1024 * 1024,
-                _ => 2L * 1024 * 1024 * 1024
-            };
-
-            Safe(() =>
-            {
-                process.MaxWorkingSet = new IntPtr(Math.Min(maxWS, (long)IntPtr.MaxValue));
-                process.MinWorkingSet = new IntPtr(MinWorkingSetMB * 1024 * 1024);
-            }, "set working set");
-
-            App.Logger.WriteLine("Optimizer",
-                $"Applied to {process.ProcessName} (PID {process.Id})");
-        }
-
-        private static async Task MonitorProcessCpu(
-            Process process,
-            Dictionary<int, PerformanceCounter> cpuCounters,
-            CancellationToken token)
-        {
-            try
-            {
-                process.Refresh();
-
-                if (!cpuCounters.ContainsKey(process.Id))
-                {
-                    var ctr = new PerformanceCounter(
-                        "Process", "% Processor Time", process.ProcessName, true);
-                    ctr.NextValue();
-                    cpuCounters[process.Id] = ctr;
-                }
-
-                await Task.Delay(300, token);
-
-                float cpu = cpuCounters[process.Id].NextValue() / Environment.ProcessorCount;
-                if (cpu > CpuHighThreshold)
-                    process.PriorityClass = ProcessPriorityClass.AboveNormal;
-
-                try { process.PriorityBoostEnabled = true; } catch (Exception error)
-                {
-                    App.Logger.WriteException("Bootstrapper::MonitorProcessCpu", error);
-                }
-                SetPriorityClass(process.Handle, PROCESS_MODE_BACKGROUND_END);
-            }
-            catch (Exception ex) when (!token.IsCancellationRequested)
-            {
-                App.Logger.WriteLine("Optimizer", $"[CPU monitor PID {process.Id}] {ex.Message}");
-            }
-        }
 
         private void StartCpuLimitWatcherIfNeeded()
         {

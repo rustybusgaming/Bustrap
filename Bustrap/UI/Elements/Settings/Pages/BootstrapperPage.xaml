@@ -117,7 +117,7 @@
                                 <ui:ToggleSwitch IsChecked="{Binding MultiAccount, Mode=TwoWay}" />
                             </controls:OptionControl>
 
-                            <controls:OptionControl Header="Optimize Roblox" Description="Optimizes Roblox based on your current CPU, GPU, and memory.">
+                            <controls:OptionControl Header="Optimize Roblox" Description="Gives Roblox more priority while it is using most of your CPU, and sets memory limits that suit your PC. Runs until you close Roblox.">
                             <ui:ToggleSwitch IsChecked="{Binding OptimizeRoblox, Mode=TwoWay}" />
                         </controls:OptionControl>
 

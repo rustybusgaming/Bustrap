@@ -19,7 +19,7 @@ namespace Bustrap.Utility
         {
             "AppSettings.json", "BustrapRobloxSaves.json", "Custom.xaml", "DownloadStats.json",
             "Editor-Theme-Custom.xshd", "FXSettings.json", "GroupChats.json", "ModManifest.txt",
-            "PlayHistory.json", "Releases.json", "RobloxState.json", "ServerHistory.json",
+            "PlayHistory.json", "Playtime.json", "Releases.json", "RobloxState.json", "ServerHistory.json",
             "Settings.json", "State.json", "TabsConfig.json", "backgroundSettings.json", "music.json",
             "news_cache.etag", "news_cache.json"
         };

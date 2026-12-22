@@ -47,18 +47,23 @@ namespace Bustrap.UI.ViewModels.Pages
             private set { _error = value; OnPropertyChanged(nameof(Error)); }
         }
 
+        public PlaytimeViewModel Playtime { get; }
+
         public ICommand RefreshCommand { get; }
         public ICommand ClearCommand { get; }
         public ICommand LaunchCommand { get; }
         public ICommand CopyLinkCommand { get; }
 
-        public HistoryPageViewModel()
+        public HistoryPageViewModel(PlaytimeViewModel? playtime = null)
         {
-            RefreshCommand = new AsyncRelayCommand(LoadAsync);
+            Playtime = playtime ?? new PlaytimeViewModel(PlaytimeStore.Default);
+
+            RefreshCommand = new AsyncRelayCommand(() => Task.WhenAll(LoadAsync(), Playtime.LoadAsync()));
             ClearCommand = new RelayCommand(ClearHistory);
             LaunchCommand = new RelayCommand<ActivityData>(LaunchDeeplink);
             CopyLinkCommand = new RelayCommand<ActivityData>(CopyDeeplink);
             _ = LoadAsync();
+            _ = Playtime.LoadAsync();
         }
 
         public async Task LoadAsync()
