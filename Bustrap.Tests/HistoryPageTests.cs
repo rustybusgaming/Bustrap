@@ -111,7 +111,15 @@ namespace Bustrap.Tests
             Assert.Contains("Show less", Descendants<Button>(page).Select(x => x.Content as string));
             Assert.Empty(errors.Messages);
 
+            var shot = new System.Windows.Media.Imaging.RenderTargetBitmap(900, 1000, 96, 96, PixelFormats.Pbgra32);
+            shot.Render(window);
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(shot));
+            using var stream = new System.IO.MemoryStream();
+            png.Save(stream);
+            string text = Convert.ToBase64String(stream.ToArray());
             window.Close();
+            Assert.Fail("SHOT\n" + string.Join("\n", text.Chunk(1500).Select(x => "PNG:" + new string(x))) + "\nEND");
         });
 
         private static int[] Lists(DependencyObject root) =>
