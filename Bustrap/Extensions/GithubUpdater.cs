@@ -21,14 +21,19 @@ public static class GithubUpdater
         DefaultRequestHeaders = { { "User-Agent", "Bustrap-Updater" } }
     };
 
+    public static async Task<GithubRelease> GetLatestReleaseAsync()
+    {
+        string response = await http.GetStringAsync($"https://api.github.com/repos/{App.ProjectRepository}/releases/latest");
+
+        return JsonSerializer.Deserialize<GithubRelease>(response)
+            ?? throw new InvalidDataException("GitHub returned no release information.");
+    }
+
     public static async Task<string?> GetLatestVersionTagAsync()
     {
         try
         {
-            string url = "https://api.github.com/repos/rustybusgaming/Bustrap/releases/latest";
-            string response = await http.GetStringAsync(url);
-            using var doc = JsonDocument.Parse(response);
-            return doc.RootElement.GetProperty("tag_name").GetString();
+            return (await GetLatestReleaseAsync()).TagName;
         }
         catch (Exception ex)
         {
@@ -41,23 +46,16 @@ public static class GithubUpdater
     {
         try
         {
-            string url = "https://api.github.com/repos/rustybusgaming/Bustrap/releases/latest";
-            string response = await http.GetStringAsync(url);
-            using var doc = JsonDocument.Parse(response);
-            var assets = doc.RootElement.GetProperty("assets");
+            var release = await GetLatestReleaseAsync();
 
-            foreach (var asset in assets.EnumerateArray())
-            {
-                string name = asset.GetProperty("name").GetString() ?? "";
-                string downloadUrl = asset.GetProperty("browser_download_url").GetString() ?? "";
+            if (FindAsset(release, ".exe") is { } exe)
+                return await UpdateExe(exe);
 
-                if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    return await UpdateExe(downloadUrl, name);
+            if (FindAsset(release, ".zip") is { } zip)
+                return await UpdateZip(zip);
 
-                if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    return await UpdateZip(downloadUrl, name);
-            }
-
+            // also the case for the few minutes between publishing a release
+            // and the build being attached to it
             App.Logger.WriteLine("GitHubUpdater", "No valid .exe or .zip asset found.");
             return false;
         }
@@ -68,15 +66,33 @@ public static class GithubUpdater
         }
     }
 
-    private static async Task<bool> UpdateExe(string url, string name)
+    internal static GithubReleaseAsset? FindAsset(GithubRelease release, string extension) =>
+        release.Assets?.FirstOrDefault(x =>
+            x.Name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+            // GitHub lists a file while it is still being uploaded
+            && x.State is null or "uploaded");
+
+    /// <summary>
+    /// Downloads a release file and checks it against the checksum GitHub
+    /// publishes for it. Throws, leaving nothing behind, if it doesn't match.
+    /// </summary>
+    /// <returns>Path of the verified file.</returns>
+    public static async Task<string> DownloadAssetAsync(GithubReleaseAsset asset)
     {
-        SecurityHelpers.ValidateRemoteHttpsUrl(url, AllowedReleaseHosts);
+        SecurityHelpers.ValidateRemoteHttpsUrl(asset.BrowserDownloadUrl, AllowedReleaseHosts);
 
         string tempDir = Path.Combine(Path.GetTempPath(), "Bustrap_Update");
         Directory.CreateDirectory(tempDir);
 
-        string staged = Path.Combine(tempDir, name);
-        await File.WriteAllBytesAsync(staged, await http.GetByteArrayAsync(url));
+        string path = SecurityHelpers.CombineUnderDirectory(tempDir, asset.Name);
+        await VerifiedDownload.DownloadAsync(http, asset.BrowserDownloadUrl, path, asset.Size, asset.Digest);
+
+        return path;
+    }
+
+    private static async Task<bool> UpdateExe(GithubReleaseAsset asset)
+    {
+        string staged = await DownloadAssetAsync(asset);
 
         string currentExe = Environment.ProcessPath!;
         string backupExe = currentExe + ".old";
@@ -139,17 +155,11 @@ public static class GithubUpdater
         }
     }
 
-    private static async Task<bool> UpdateZip(string url, string name)
+    private static async Task<bool> UpdateZip(GithubReleaseAsset asset)
     {
-        SecurityHelpers.ValidateRemoteHttpsUrl(url, AllowedReleaseHosts);
+        string zipPath = await DownloadAssetAsync(asset);
 
-        string tempDir = Path.Combine(Path.GetTempPath(), "Bustrap_Update");
-        Directory.CreateDirectory(tempDir);
-
-        string zipPath = Path.Combine(tempDir, name);
-        await File.WriteAllBytesAsync(zipPath, await http.GetByteArrayAsync(url));
-
-        string extractPath = Path.Combine(tempDir, "Extracted");
+        string extractPath = Path.Combine(Path.GetDirectoryName(zipPath)!, "Extracted");
         if (Directory.Exists(extractPath))
             Directory.Delete(extractPath, true);
         ExtractZipSafely(zipPath, extractPath);

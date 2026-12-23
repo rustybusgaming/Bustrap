@@ -21,6 +21,8 @@ namespace Bustrap
 
         public readonly IntegrationWatcher? IntegrationWatcher;
 
+        private readonly PlaytimeTracker? _playtimeTracker;
+
         public Watcher()
         {
             const string LOG_IDENT = "Watcher";
@@ -55,6 +57,10 @@ namespace Bustrap
             if (App.Settings.Prop.EnableActivityTracking)
             {
                 ActivityWatcher = new(_watcherData.LogFile);
+
+                // first in line, so nothing the others do can delay or skip it
+                _playtimeTracker = new PlaytimeTracker(PlaytimeStore.Default);
+                _playtimeTracker.Follow(ActivityWatcher);
 
                 if (App.Settings.Prop.UseDisableAppPatch)
                 {
@@ -118,13 +124,16 @@ namespace Bustrap
 
             ActivityWatcher?.Start();
 
-            using var memoryCleanerCts = new CancellationTokenSource();
-            Task memoryCleaner = RunMemoryCleanerAsync(memoryCleanerCts.Token);
+            using var robloxClosed = new CancellationTokenSource();
+            Task memoryCleaner = RunMemoryCleanerAsync(robloxClosed.Token);
+            Task optimizer = App.Settings.Prop.OptimizeRoblox
+                ? new RobloxOptimizer().RunAsync(_watcherData.ProcessId, robloxClosed.Token)
+                : Task.CompletedTask;
 
             await WaitForProcessExitAsync(_watcherData.ProcessId);
 
-            memoryCleanerCts.Cancel();
-            await memoryCleaner;
+            robloxClosed.Cancel();
+            await Task.WhenAll(memoryCleaner, optimizer);
 
             if (_watcherData.AutoclosePids is not null)
             {
@@ -211,6 +220,7 @@ namespace Bustrap
             // first, so the desktop resolution comes back before anything else
             // tears down
             ActivityWatcher?.Dispose();
+            _playtimeTracker?.Dispose();
             IntegrationWatcher?.Dispose();
             _serverHistoryRecorder?.Dispose();
             _notifyIcon?.Dispose();
