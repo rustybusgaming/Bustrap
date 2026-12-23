@@ -1,9 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -16,8 +14,7 @@ namespace Bustrap.UI.ViewModels.ContextMenu
         private readonly ActivityWatcher _activityWatcher;
         private readonly EventHandler _onGameLeaveHandler;
 
-        private readonly string _historyFilePath = Path.Combine(Paths.Base, "ServerHistory.json");
-        private const int MaxHistoryEntries = 30;
+        private readonly ServerHistoryStore _store = ServerHistoryStore.Default;
 
         public List<ActivityData> GameHistory { get; private set; } = new();
         public IEnumerable<ActivityData> Top10RecentHistory => GameHistory.Take(10);
@@ -38,31 +35,9 @@ namespace Bustrap.UI.ViewModels.ContextMenu
             CopyDeeplinkCommand = new RelayCommand<ActivityData>(CopyDeeplinkToClipboard);
             LaunchDeeplinkCommand = new RelayCommand<ActivityData>(LaunchDeeplink);
 
-            LoadHistoryFromFile();
             _onGameLeaveHandler = async (_, _) => await LoadDataAsync();
             _activityWatcher.OnGameLeave += _onGameLeaveHandler;
             _ = LoadDataAsync();
-        }
-
-        private void LoadHistoryFromFile()
-        {
-            try
-            {
-                if (!File.Exists(_historyFilePath))
-                    return;
-
-                var json = File.ReadAllText(_historyFilePath);
-                var saved = JsonSerializer.Deserialize<List<ActivityData>>(json);
-                if (saved is null || saved.Count == 0)
-                    return;
-
-                MergeAndConsolidateHistory(saved);
-                NotifyHistoryChanged();
-            }
-            catch (Exception ex)
-            {
-                App.Logger.WriteException("ServerHistoryViewModel::LoadHistoryFromFile", ex);
-            }
         }
 
         private async Task LoadDataAsync()
@@ -71,20 +46,25 @@ namespace Bustrap.UI.ViewModels.ContextMenu
 
             try
             {
-                var history = _activityWatcher.History.ToList();
+                // The watcher saves these itself. They are added here for display,
+                // in case it couldn't.
+                var session = _activityWatcher.History.ToList();
+                var history = await Task.Run(() => ServerHistoryStore.Merge(_store.Load(), session));
+
                 var needsDetails = history
                     .Where(x => x.UniverseDetails == null && x.UniverseId != 0)
                     .ToList();
 
                 if (needsDetails.Any())
+                {
                     await TryLoadUniverseDetailsAsync(needsDetails);
+                    await Task.Run(() => TrySaveDetails(needsDetails));
+                }
 
-                MergeAndConsolidateHistory(history);
-
-                foreach (var entry in GameHistory)
+                foreach (var entry in history)
                     entry.ComputeDisplayTimes();
 
-                await Task.Run(() => SaveHistoryToFile());
+                GameHistory = history;
 
                 Application.Current.Dispatcher.Invoke(() =>
                 {
@@ -95,60 +75,6 @@ namespace Bustrap.UI.ViewModels.ContextMenu
             catch (Exception ex)
             {
                 HandleError(ex);
-            }
-        }
-
-        private void MergeAndConsolidateHistory(IEnumerable<ActivityData> incoming)
-        {
-            var dict = GameHistory.ToDictionary(
-                x => $"{x.PlaceId}_{x.JobId}",
-                x => x
-            );
-
-            foreach (var entry in incoming)
-            {
-                string key = $"{entry.PlaceId}_{entry.JobId}";
-
-                if (dict.TryGetValue(key, out var existing))
-                {
-                    if (existing.TimeJoined > entry.TimeJoined)
-                        existing.TimeJoined = entry.TimeJoined;
-                    if (existing.TimeLeft < entry.TimeLeft)
-                        existing.TimeLeft = entry.TimeLeft;
-                    if (existing.RootActivity == null && entry.RootActivity != null)
-                        existing.RootActivity = entry.RootActivity;
-                    if (existing.UniverseDetails == null && entry.UniverseDetails != null)
-                        existing.UniverseDetails = entry.UniverseDetails;
-
-                    foreach (var kvp in entry.PlayerLogs)
-                        existing.PlayerLogs[kvp.Key] = kvp.Value;
-                    foreach (var kvp in entry.MessageLogs)
-                        existing.MessageLogs[kvp.Key] = kvp.Value;
-                }
-                else
-                {
-                    dict[key] = entry;
-                }
-            }
-
-            GameHistory = dict.Values
-                .OrderByDescending(x => x.TimeJoined)
-                .Take(MaxHistoryEntries)
-                .ToList();
-        }
-
-        private void SaveHistoryToFile()
-        {
-            try
-            {
-                Directory.CreateDirectory(Paths.Base);
-                var json = JsonSerializer.Serialize(GameHistory,
-                    new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(_historyFilePath, json);
-            }
-            catch (Exception ex)
-            {
-                App.Logger.WriteException("ServerHistoryViewModel::SaveHistoryToFile", ex);
             }
         }
 
@@ -165,6 +91,18 @@ namespace Bustrap.UI.ViewModels.ContextMenu
             catch (Exception ex)
             {
                 App.Logger.WriteException("ServerHistoryViewModel::TryLoadUniverseDetailsAsync", ex);
+            }
+        }
+
+        private void TrySaveDetails(IEnumerable<ActivityData> entries)
+        {
+            try
+            {
+                _store.Update(entries.Where(x => x.UniverseDetails != null));
+            }
+            catch (Exception ex)
+            {
+                App.Logger.WriteException("ServerHistoryViewModel::TrySaveDetails", ex);
             }
         }
 
