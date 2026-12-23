@@ -13,8 +13,6 @@ namespace Bustrap
 
         private readonly NotifyIconWrapper? _notifyIcon;
 
-        private readonly ServerHistoryRecorder? _serverHistoryRecorder;
-
         public readonly ActivityWatcher? ActivityWatcher;
 
         public readonly DiscordRichPresence? RichPresence;
@@ -22,6 +20,8 @@ namespace Bustrap
         public readonly IntegrationWatcher? IntegrationWatcher;
 
         private readonly PlaytimeTracker? _playtimeTracker;
+
+        private readonly ServerHistoryRecorder? _serverHistoryRecorder;
 
         public Watcher()
         {
@@ -58,9 +58,11 @@ namespace Bustrap
             {
                 ActivityWatcher = new(_watcherData.LogFile);
 
-                // first in line, so nothing the others do can delay or skip it
+                // first in line, so nothing the others do can delay or skip them
                 _playtimeTracker = new PlaytimeTracker(PlaytimeStore.Default);
                 _playtimeTracker.Follow(ActivityWatcher);
+                _serverHistoryRecorder = new ServerHistoryRecorder(ServerHistoryStore.Default);
+                _serverHistoryRecorder.Follow(ActivityWatcher);
 
                 if (App.Settings.Prop.UseDisableAppPatch)
                 {
@@ -71,11 +73,6 @@ namespace Bustrap
                         process.CloseMainWindow();
                     };
                 }
-
-                // before the others that act on leaving a game, so nothing they
-                // do can delay or skip it
-                _serverHistoryRecorder = new ServerHistoryRecorder(ServerHistoryStore.Default);
-                _serverHistoryRecorder.Follow(ActivityWatcher);
 
                 if (App.Settings.Prop.UseDiscordRichPresence)
                     RichPresence = new(ActivityWatcher);
@@ -221,8 +218,8 @@ namespace Bustrap
             // tears down
             ActivityWatcher?.Dispose();
             _playtimeTracker?.Dispose();
-            IntegrationWatcher?.Dispose();
             _serverHistoryRecorder?.Dispose();
+            IntegrationWatcher?.Dispose();
             _notifyIcon?.Dispose();
             RichPresence?.Dispose();
 
