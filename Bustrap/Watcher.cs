@@ -21,6 +21,8 @@ namespace Bustrap
 
         private readonly PlaytimeTracker? _playtimeTracker;
 
+        private readonly ServerHistoryRecorder? _serverHistoryRecorder;
+
         public Watcher()
         {
             const string LOG_IDENT = "Watcher";
@@ -59,6 +61,7 @@ namespace Bustrap
                 // first in line, so nothing the others do can delay or skip it
                 _playtimeTracker = new PlaytimeTracker(PlaytimeStore.Default);
                 _playtimeTracker.Follow(ActivityWatcher);
+                _serverHistoryRecorder = new ServerHistoryRecorder(ServerHistoryStore.Default, ActivityWatcher);
 
                 if (App.Settings.Prop.UseDisableAppPatch)
                 {
@@ -214,6 +217,7 @@ namespace Bustrap
             // tears down
             ActivityWatcher?.Dispose();
             _playtimeTracker?.Dispose();
+            _serverHistoryRecorder?.Dispose();
             IntegrationWatcher?.Dispose();
             _notifyIcon?.Dispose();
             RichPresence?.Dispose();

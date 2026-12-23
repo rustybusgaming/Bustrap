@@ -48,7 +48,7 @@ namespace Bustrap.Tests
         }
 
         [Fact]
-        public void ThePageShowsPlaytimeWithoutBindingErrors() => OnUiThread(() =>
+        public void ThePageShowsPlaytimeAndServersWithoutBindingErrors() => OnUiThread(() =>
         {
             using var temp = new TempFolder();
             var store = new PlaytimeStore(temp.Combine("Playtime.json"));
@@ -75,7 +75,8 @@ namespace Bustrap.Tests
             errors.Messages.Clear();
 
             var playtime = new PlaytimeViewModel(store, _ => Task.CompletedTask);
-            var history = new HistoryPageViewModel(playtime);
+            var servers = new ServerHistoryStore(temp.Combine("ServerHistory.json"));
+            var history = new HistoryPageViewModel(playtime, servers);
             var page = new HistoryPage { DataContext = history };
             var window = new Window
             {
@@ -95,9 +96,10 @@ namespace Bustrap.Tests
             Assert.Contains(texts, x => x.StartsWith("No servers saved yet."));
 
             playtime.ToggleShowAllCommand.Execute(null);
-            var server = new ActivityData { PlaceId = 1818, TimeJoined = DateTime.Now, TimeLeft = DateTime.Now };
-            history.GameHistory.Add(server);
-            history.OnPropertyChanged(nameof(history.IsEmpty));
+            servers.Add(new ActivityData { PlaceId = 1818, TimeJoined = DateTime.Now, TimeLeft = DateTime.Now });
+            history.RefreshCommand.Execute(null);
+            for (int i = 0; i < 20 && history.IsEmpty; i++)
+                Pump();
             Pump();
 
             Assert.Equal(new[] { 8, 1 }, Lists(page));

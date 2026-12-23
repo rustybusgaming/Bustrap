@@ -924,7 +924,7 @@ namespace Bustrap.Resources {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Game history is only recorded for your current Roblox session. Games will appear here as you leave them or teleport within them. Not all servers will be rejoinable..
+        ///   Looks up a localized string similar to The servers you played on last. They appear here as you leave them or teleport within a game. Not all servers will be rejoinable..
         /// </summary>
         public static string ContextMenu_GameHistory_Description {
             get {
