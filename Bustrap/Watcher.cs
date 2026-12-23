@@ -13,6 +13,8 @@ namespace Bustrap
 
         private readonly NotifyIconWrapper? _notifyIcon;
 
+        private readonly ServerHistoryRecorder? _serverHistoryRecorder;
+
         public readonly ActivityWatcher? ActivityWatcher;
 
         public readonly DiscordRichPresence? RichPresence;
@@ -63,6 +65,11 @@ namespace Bustrap
                         process.CloseMainWindow();
                     };
                 }
+
+                // before the others that act on leaving a game, so nothing they
+                // do can delay or skip it
+                _serverHistoryRecorder = new ServerHistoryRecorder(ServerHistoryStore.Default);
+                _serverHistoryRecorder.Follow(ActivityWatcher);
 
                 if (App.Settings.Prop.UseDiscordRichPresence)
                     RichPresence = new(ActivityWatcher);
@@ -205,6 +212,7 @@ namespace Bustrap
             // tears down
             ActivityWatcher?.Dispose();
             IntegrationWatcher?.Dispose();
+            _serverHistoryRecorder?.Dispose();
             _notifyIcon?.Dispose();
             RichPresence?.Dispose();
 
