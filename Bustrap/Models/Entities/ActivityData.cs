@@ -77,7 +77,11 @@ namespace Bustrap.Models.Entities
         public DateTime? TimeLeft { get; set; }
         public string RPCLaunchData { get; set; } = string.Empty;
         public UniverseDetails? UniverseDetails { get; set; }
+
+        // other people's names and chat, only for the windows that show them live
+        [JsonIgnore]
         public Dictionary<int, UserLog> PlayerLogs { get; internal set; } = new();
+        [JsonIgnore]
         public Dictionary<int, UserMessage> MessageLogs { get; internal set; } = new();
         #endregion
 

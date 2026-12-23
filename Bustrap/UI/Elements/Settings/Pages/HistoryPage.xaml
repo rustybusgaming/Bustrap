@@ -67,7 +67,7 @@
                                    Visibility="{Binding IsEmpty, Converter={StaticResource InverseBooleanToVisibilityConverter}}"/>
                     </Grid>
 
-                    <TextBlock Text="Activity tracking is turned off on the Integrations page, so new playtime isn't being recorded."
+                    <TextBlock Text="Activity tracking is turned off on the Integrations page, so new playtime and servers aren't being recorded."
                                FontSize="12" Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,8"
                                Visibility="{Binding IsTrackingOff, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
@@ -183,7 +183,7 @@
                                Visibility="{Binding IsEmpty, Converter={StaticResource InverseBooleanToVisibilityConverter}}"/>
                 </Grid>
 
-                <TextBlock Text="No servers saved yet. Open Game history from Bustrap's tray menu while you play to save them here."
+                <TextBlock Text="No servers saved yet. The last server of each game you play will show up here."
                            FontSize="12" Opacity="0.55" TextWrapping="Wrap"
                            Visibility="{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 

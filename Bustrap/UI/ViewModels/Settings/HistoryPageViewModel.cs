@@ -2,9 +2,7 @@ using CommunityToolkit.Mvvm.Input;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -15,8 +13,7 @@ namespace Bustrap.UI.ViewModels.Pages
 {
     internal class HistoryPageViewModel : NotifyPropertyChangedViewModel
     {
-        private readonly string _historyFilePath = Path.Combine(Paths.Base, "ServerHistory.json");
-        private const int MaxHistoryEntries = 50;
+        private readonly ServerHistoryStore _store;
 
         private ObservableCollection<ActivityData> _gameHistory = new();
         private GenericTriState _loadState = GenericTriState.Unknown;
@@ -54,8 +51,9 @@ namespace Bustrap.UI.ViewModels.Pages
         public ICommand LaunchCommand { get; }
         public ICommand CopyLinkCommand { get; }
 
-        public HistoryPageViewModel(PlaytimeViewModel? playtime = null)
+        public HistoryPageViewModel(PlaytimeViewModel? playtime = null, ServerHistoryStore? store = null)
         {
+            _store = store ?? ServerHistoryStore.Default;
             Playtime = playtime ?? new PlaytimeViewModel(PlaytimeStore.Default);
 
             RefreshCommand = new AsyncRelayCommand(() => Task.WhenAll(LoadAsync(), Playtime.LoadAsync()));
@@ -72,7 +70,7 @@ namespace Bustrap.UI.ViewModels.Pages
 
             try
             {
-                var entries = await Task.Run(() => ReadFromFile());
+                var entries = await Task.Run(() => ServerHistoryStore.LatestPerGame(_store.Load()));
 
                 Application.Current.Dispatcher.Invoke(() =>
                 {
@@ -121,45 +119,6 @@ namespace Bustrap.UI.ViewModels.Pages
             }
         }
 
-        private List<ActivityData> ReadFromFile()
-        {
-            try
-            {
-                if (!File.Exists(_historyFilePath))
-                {
-                    App.Logger.WriteLine("HistoryPageViewModel::ReadFromFile", "File does not exist");
-                    return new List<ActivityData>();
-                }
-
-                var json = File.ReadAllText(_historyFilePath);
-                App.Logger.WriteLine("HistoryPageViewModel::ReadFromFile", $"Read {json.Length} chars from file");
-
-                var options = new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                };
-
-                var data = JsonSerializer.Deserialize<List<ActivityData>>(json, options);
-                App.Logger.WriteLine("HistoryPageViewModel::ReadFromFile", $"Deserialized {data?.Count ?? -1} entries");
-                var entries = (data ?? new List<ActivityData>())
-                    .OrderByDescending(x => x.TimeJoined)
-                    .GroupBy(x => x.UniverseId)
-                    .Select(g => g.First())
-                    .Take(MaxHistoryEntries)
-                    .ToList();
-
-                foreach (var entry in entries)
-                    entry.ComputeDisplayTimes();
-
-                return entries;
-            }
-            catch (Exception ex)
-            {
-                App.Logger.WriteException("HistoryPageViewModel::ReadFromFile", ex);
-                return new List<ActivityData>();
-            }
-        }
-
         private async Task TryFetchUniverseDetailsAsync(
             List<ActivityData> entries, List<long> missingIds)
         {
@@ -181,8 +140,7 @@ namespace Bustrap.UI.ViewModels.Pages
         {
             try
             {
-                if (File.Exists(_historyFilePath))
-                    File.Delete(_historyFilePath);
+                _store.Clear();
 
                 _gameHistory.Clear();
                 OnPropertyChanged(nameof(GameHistory));
@@ -191,6 +149,7 @@ namespace Bustrap.UI.ViewModels.Pages
             catch (Exception ex)
             {
                 App.Logger.WriteException("HistoryPageViewModel::ClearHistory", ex);
+                Error = $"Failed to clear history: {ex.Message}";
             }
         }
 
