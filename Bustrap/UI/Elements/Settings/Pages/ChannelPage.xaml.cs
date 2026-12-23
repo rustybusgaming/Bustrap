@@ -211,22 +211,26 @@ namespace Bustrap.UI.Elements.Settings.Pages
             try
             {
                 string currentVersion = Assembly.GetExecutingAssembly().GetName().Version.ToString();
-                string latestVersion = await GetLatestGitHubVersion();
+                var release = await GithubUpdater.GetLatestReleaseAsync();
+                string latestVersion = release.TagName;
 
                 if (IsNewerVersion(latestVersion, currentVersion))
                 {
                     Frontend.ShowMessageBox(
                         $"A new version ({latestVersion}) is available!"
                     );
-                    string exeUrl = "https://github.com/rustybusgaming/Bustrap/releases/latest/download/Bustrap.exe";
-                    string tempPath = Path.Combine(Path.GetTempPath(), "Bustrap_update.exe");
 
-                    using (var client = new HttpClient())
+                    var asset = GithubUpdater.FindAsset(release, ".exe");
+                    if (asset is null)
                     {
-                        client.DefaultRequestHeaders.Add("User-Agent", "Bustrap-Updater");
-                        var data = await client.GetByteArrayAsync(exeUrl);
-                        await File.WriteAllBytesAsync(tempPath, data);
+                        Frontend.ShowMessageBox(
+                            "The new version is still being prepared. Try again in a few minutes."
+                        );
+                        return;
                     }
+
+                    string tempPath = await GithubUpdater.DownloadAssetAsync(asset);
+
                     Process.Start(new ProcessStartInfo
                     {
                         FileName = tempPath,
@@ -247,18 +251,6 @@ namespace Bustrap.UI.Elements.Settings.Pages
                     $"Error checking for updates:\n{ex.Message}"
                 );
             }
-        }
-
-        private async Task<string> GetLatestGitHubVersion()
-        {
-            using var client = new HttpClient();
-            client.DefaultRequestHeaders.Add("User-Agent", "Bustrap-Updater");
-
-            string apiUrl = "https://api.github.com/repos/rustybusgaming/Bustrap/releases/latest";
-            string json = await client.GetStringAsync(apiUrl);
-
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.GetProperty("tag_name").GetString();
         }
 
         private bool IsNewerVersion(string latest, string current)

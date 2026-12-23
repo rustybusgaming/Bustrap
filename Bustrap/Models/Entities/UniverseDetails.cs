@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Bustrap.Models.Entities
 {
     /// <summary>
@@ -5,7 +7,8 @@ namespace Bustrap.Models.Entities
     /// </summary>
     public class UniverseDetails
     {
-        private static List<UniverseDetails> _cache { get; set; } = new();
+        // read and filled from several threads
+        private static readonly ConcurrentDictionary<long, UniverseDetails> _cache = new();
 
         public GameDetailResponse Data { get; set; } = null!;
 
@@ -14,15 +17,7 @@ namespace Bustrap.Models.Entities
         /// </summary>
         public ThumbnailResponse Thumbnail { get; set; } = null!;
 
-        public static UniverseDetails? LoadFromCache(long id)
-        {
-            var cacheQuery = _cache.Where(x => x.Data?.Id == id);
-
-            if (cacheQuery.Any())
-                return cacheQuery.First();
-
-            return null;
-        }
+        public static UniverseDetails? LoadFromCache(long id) => _cache.GetValueOrDefault(id);
 
         public static Task FetchSingle(long id) => FetchBulk(id.ToString());
 
@@ -42,11 +37,18 @@ namespace Bustrap.Models.Entities
             {
                 long id = long.Parse(strId);
 
-                _cache.Add(new UniverseDetails
+                var data = gameDetailResponse.Data.FirstOrDefault(x => x.Id == id);
+                var thumbnail = universeThumbnailResponse.Data.FirstOrDefault(x => x.TargetId == id);
+
+                // Roblox leaves out games that were deleted. One of those used to
+                // throw here and take the details of every other game with it.
+                if (data is null || thumbnail is null)
                 {
-                    Data = gameDetailResponse.Data.Where(x => x.Id == id).First(),
-                    Thumbnail = universeThumbnailResponse.Data.Where(x => x.TargetId == id).First(),
-                });
+                    App.Logger.WriteLine("UniverseDetails::FetchBulk", $"No details for universe {id}");
+                    continue;
+                }
+
+                _cache[id] = new UniverseDetails { Data = data, Thumbnail = thumbnail };
             }
         }
     }
